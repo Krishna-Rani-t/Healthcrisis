@@ -161,10 +161,10 @@ service with no CORS needed.
 | Area | What we did |
 |---|---|
 | **Problem statement alignment** | All five core features plus the exact section 4 example, verified by tests (`TestProblemStatementScenario`). Human-in-the-loop approvals for authorised personnel. Context-aware assistant for the personas who run medicine supply |
-| **Code quality** | Layered backend (`core` / `engine` / `services` / `api`) with pure, typed functions. Strict typing on both sides (mypy `--strict`, TypeScript `strict` + `noUncheckedIndexedAccess`). Ruff with a complexity limit, ESLint strict and Prettier. Docstrings explain *why*. Named constants, no magic numbers |
+| **Code quality** | Layered backend (`core` / `engine` / `services` / `api`) with small single-purpose modules (each ≤ 330 lines) and pure, typed functions. Scenario data lives in validated JSON, not code. No lint suppressions, no coverage exclusions, no private-member access in tests. Strict typing on both sides (mypy `--strict`, TypeScript `strict` + `noUncheckedIndexedAccess`). Ruff with a complexity limit, ESLint strict and Prettier. Docstrings explain *why*. Named constants, no magic numbers |
 | **Security** | Strict Pydantic validation (`extra="forbid"`, regex IDs, bounded ranges and list sizes); CSP, HSTS, X-Frame-Options, nosniff, Referrer- and Permissions-Policy; a per-client rate limiter (tighter for the AI endpoint); a 64 KB body cap; trusted hosts; an allow-listed CORS; an optional approver API key compared in constant time; prompt-injection-resistant grounded prompts; CSV formula-injection protection; generic 500s; a non-root container; keyless Vertex AI; `pip-audit` and `npm audit` clean; Dependabot |
 | **Efficiency** | Full analysis in **~2 ms** (3 × 3) and **~6 ms** (6 × 8) using O(1) indexes. GZip, immutable asset caching, a **58 KB gzipped** main bundle, lazy-loaded views, debounced simulation, superseded requests aborted, memoised components, a reused Gemini client, a bounded prompt context and bounded in-memory logs |
-| **Testing** | **172 backend tests (99 % branch coverage, CI gate ≥ 90 %)**: every forecasting, FEFO, constraint, procurement, persona and API path, plus security controls and concurrency. **30 frontend tests (≈ 96 % statements)** with Testing Library, including keyboard flows and **axe-core** accessibility scans. GitHub Actions runs lint, types, tests, audits and a Docker smoke test |
+| **Testing** | **176 backend tests (99 % branch coverage, CI gate ≥ 90 %)**: every forecasting, FEFO, constraint, procurement, persona and API path, plus security controls and concurrency. **31 frontend tests (≈ 96 % statements, 98 % lines)** with Testing Library, including keyboard flows and **axe-core** accessibility scans. GitHub Actions runs lint, types, tests, audits and a Docker smoke test |
 | **Accessibility** | Targets WCAG 2.2 AA: skip link, landmarks, live-region announcements, a full keyboard path (WAI-ARIA tabs, focusable map nodes, matrix cell buttons), a modal dialog with focus trap and restore, labelled controls, text alternatives for charts, table captions and scopes, AA-contrast tokens, visible focus, and reduced-motion and forced-colours support. Enforced by `jsx-a11y` strict and axe-core |
 
 ---
@@ -201,6 +201,8 @@ The `cloudbuild.yaml` file offers the same deployment as a Cloud Build pipeline.
 
 ### Quality checks
 
+`make check` runs everything CI runs (or individually):
+
 ```bash
 cd backend  && ruff check . && ruff format --check . && mypy app tests && pytest --cov=app
 cd frontend && npm run lint && npm run typecheck && npm run format:check && npm run coverage && npm run build
@@ -212,16 +214,27 @@ cd frontend && npm run lint && npm run typecheck && npm run format:check && npm 
 
 ```
 backend/app/
-  core/        config · Cloud Logging JSON logs · security middleware
-  engine/      forecasting · expiry (FEFO) · redistribution · procurement · pipeline
-  services/    assistant (context → next best actions) · copilot (Gemini + rules) · CSV export
-  api/         REST routes
-  models.py    validated domain and request models
-  data_presets.py  simulated scenarios incl. the challenge's A/B/C example
-backend/tests/   172 pytest tests
+  core/          config · asgi helpers · middleware (headers, body limit, access log) · rate_limit · auth
+  engine/
+    forecasting.py     Holt damped-trend demand model + risk bands
+    expiry.py          FEFO batch simulation
+    redistribution.py  constrained surplus → shortage matching
+    procurement.py     net-aware (s, S) purchase planning
+    explanations.py    human-readable decision explanations
+    reporting.py       KPIs, facility roll-ups, executive brief
+    decisions.py       human-in-the-loop decision store + audit log
+    inventory.py       simulated dispatch of executed transfers
+    pipeline.py        thread-safe orchestrator
+  services/      assistant (context → next best actions) · rule_engine · prompting · copilot (Gemini) · export
+  api/           REST routes
+  data/          scenario JSON files (validated on load)
+  models.py      validated domain and request models
+backend/tests/   176 pytest tests
 frontend/src/
-  components/  KPI strip · network map · inventory matrix · boards · decision drawer · assistant · simulator
-  hooks/       server state (abort + debounce) · focus trap
-  __tests__/   Vitest + Testing Library + axe-core
-Dockerfile · deploy.sh · cloudbuild.yaml · .github/workflows/ci.yml
+  components/    AppHeader · DashboardTabs · KPI strip · network map · matrix · proposal card · drawer · assistant · simulator
+  hooks/         server state (abort + debounce) · focus trap
+  lib/           formatting · drawer content · ids · assistant constants
+  styles/        tokens/base · layout · dashboard · data display · panels · a11y
+  __tests__/     Vitest + Testing Library + axe-core (31 tests)
+Dockerfile · deploy.sh · cloudbuild.yaml · Makefile · .pre-commit-config.yaml · .github/workflows/ci.yml
 ```

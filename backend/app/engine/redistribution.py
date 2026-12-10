@@ -24,9 +24,9 @@ from app.engine.common import (
     safe_days_of_stock,
     stable_id,
 )
+from app.engine.explanations import explain_transfer
 from app.models import (
     Batch,
-    DecisionExplanation,
     Facility,
     Medicine,
     Route,
@@ -37,6 +37,35 @@ from app.models import (
 )
 
 RECIPIENT_RISKS = frozenset({"critical", "high", "moderate"})
+# Arrival tolerance: a transfer may land up to this long after the recipient's projected stockout.
+ARRIVAL_GRACE_DAYS = 0.5
+MIN_TRANSIT_WINDOW_DAYS = 1.0
+# The recipient must be able to use transferred units this many days before they expire.
+RECIPIENT_EXPIRY_MARGIN_DAYS = 1.0
+
+
+@dataclass(frozen=True)
+class ScoreWeights:
+    """Priority score = rescue + volume + urgency bonuses minus distance and transit penalties."""
+
+    rescued_unit: float = 3.0
+    sent_unit: float = 1.2
+    urgency_per_day: float = 4.0
+    urgency_horizon_days: float = 15.0
+    per_km: float = 0.08
+    per_transit_day: float = 6.0
+
+    def score(self, rescued: int, sent: int, criticality: float, recipient_days: float, route: Route) -> float:
+        return (
+            rescued * self.rescued_unit
+            + sent * self.sent_unit * criticality
+            + max(0.0, self.urgency_horizon_days - recipient_days) * self.urgency_per_day
+            - route.distance_km * self.per_km
+            - route.transit_days * self.per_transit_day
+        )
+
+
+WEIGHTS = ScoreWeights()
 
 
 class RouteIndex:
@@ -87,7 +116,7 @@ def _donor_floor(donor: StockForecast, params: SimulationParams) -> int:
 def _recipient_shelf_cap(batch: Batch, route: Route, recipient: StockForecast) -> int:
     """Units the recipient can consume before this batch expires (1-day margin)."""
     shelf_on_arrival = batch.days_until_expiry - route.transit_days
-    return math.floor(max(0.0, shelf_on_arrival - 1.0) * recipient.forecast_daily_demand)
+    return math.floor(max(0.0, shelf_on_arrival - RECIPIENT_EXPIRY_MARGIN_DAYS) * recipient.forecast_daily_demand)
 
 
 def generate_redistribution_proposals(
@@ -181,7 +210,7 @@ def _rank_candidates(
             donor_fac.has_cold_chain and rec_fac.has_cold_chain and route.cold_chain_capable
         ):
             continue
-        if route.transit_days > max(1.0, recipient.days_of_stock + 0.5):
+        if route.transit_days > max(MIN_TRANSIT_WINDOW_DAYS, recipient.days_of_stock + ARRIVAL_GRACE_DAYS):
             continue  # would arrive too late to prevent the stockout
         donor_pair = (donor.facility_id, med.id)
         available = state.donor_available(donor_pair, _donor_floor(donor, params))
@@ -196,12 +225,8 @@ def _rank_candidates(
             if send_cap < MIN_TRANSFER_UNITS:
                 continue
             rescued = min(send_cap, state.unconsumable.get(batch.batch_id, 0))
-            score = (
-                rescued * 3.0
-                + send_cap * 1.2 * CRITICALITY_WEIGHT[med.criticality]
-                + max(0.0, 15.0 - recipient.days_of_stock) * 4.0
-                - route.distance_km * 0.08
-                - route.transit_days * 6.0
+            score = WEIGHTS.score(
+                rescued, send_cap, CRITICALITY_WEIGHT[med.criticality], recipient.days_of_stock, route
             )
             candidates.append(_Candidate(score=score, donor=donor, batch=batch, route=route))
 
@@ -266,7 +291,7 @@ def _commit(
         route_available=True,
         notes=notes,
     )
-    explanation = _explain_transfer(
+    explanation = explain_transfer(
         qty=qty,
         rescued=rescued,
         med=med,
@@ -302,50 +327,4 @@ def _commit(
         priority_score=round(candidate.score, 1),
         constraints=constraints,
         explanation=explanation,
-    )
-
-
-def _explain_transfer(
-    *,
-    qty: int,
-    rescued: int,
-    med: Medicine,
-    donor_fac: Facility,
-    rec_fac: Facility,
-    batch: Batch,
-    route: Route,
-    recipient: StockForecast,
-    donor_before: float,
-    rec_before: float,
-    rec_after: float,
-    arrives_in_time: bool,
-) -> DecisionExplanation:
-    unit = med.unit
-    donor_clause = (
-        f"{donor_fac.name} holds surplus ({donor_before:.1f} days of cover), including {rescued} {unit} in "
-        f"batch {batch.batch_id} that would expire in {batch.days_until_expiry} days before local use."
-        if rescued
-        else f"{donor_fac.name} holds surplus ({donor_before:.1f} days of cover) and can spare {qty} {unit} "
-        "without breaching its own safety buffer."
-    )
-    courier = "cold-chain courier" if med.cold_chain_required else "regional medical shuttle"
-    return DecisionExplanation(
-        headline=f"Transfer {qty} {unit} of {med.name}: {donor_fac.name} -> {rec_fac.name}",
-        why_summary=(
-            f"{rec_fac.name} faces a predicted shortage ({rec_before:.1f} days left vs "
-            f"{recipient.lead_time_days}-day supplier lead time). {donor_clause}"
-        ),
-        causal_factors=[
-            f"Recipient demand {recipient.forecast_daily_demand:.2f} {unit}/day; cover rises "
-            f"{rec_before:.1f}d -> {rec_after:.1f}d.",
-            f"Batch {batch.batch_id} expires in {batch.days_until_expiry} days; {rescued} {unit} saved from waste.",
-            f"Corridor {donor_fac.name} <-> {rec_fac.name}: {route.distance_km:.0f} km, "
-            f"{route.transit_days:.1f} days in transit.",
-        ],
-        recommended_action=f"Approve dispatch of {qty} {unit} from batch {batch.batch_id} via {courier}.",
-        expected_impact=(
-            f"Extends {rec_fac.name} cover by +{max(0.0, rec_after - rec_before):.1f} days and avoids "
-            f"${rescued * med.unit_cost:,.0f} of expiry loss."
-        ),
-        confidence_score=0.93 if arrives_in_time else 0.82,
     )

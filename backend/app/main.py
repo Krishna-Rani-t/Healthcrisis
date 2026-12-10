@@ -21,12 +21,8 @@ from app import __version__
 from app.api.routes import router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
-from app.core.security import (
-    AccessLogMiddleware,
-    BodySizeLimitMiddleware,
-    RateLimitMiddleware,
-    SecurityHeadersMiddleware,
-)
+from app.core.middleware import AccessLogMiddleware, BodySizeLimitMiddleware, SecurityHeadersMiddleware
+from app.core.rate_limit import RateLimitMiddleware
 from app.engine.common import InvalidActionError, UnknownEntityError
 from app.engine.pipeline import SupplyIntelligenceEngine
 from app.services.copilot import CopilotService

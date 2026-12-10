@@ -1,0 +1,34 @@
+# Optional local hooks: `pip install pre-commit && pre-commit install`
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-lint
+        name: ruff (lint + security rules)
+        entry: bash -c 'cd backend && ruff check .'
+        language: system
+        files: ^backend/
+        pass_filenames: false
+      - id: ruff-format
+        name: ruff format
+        entry: bash -c 'cd backend && ruff format --check .'
+        language: system
+        files: ^backend/
+        pass_filenames: false
+      - id: mypy
+        name: mypy --strict
+        entry: bash -c 'cd backend && mypy app tests'
+        language: system
+        files: ^backend/
+        pass_filenames: false
+      - id: eslint
+        name: eslint (strict + jsx-a11y)
+        entry: bash -c 'cd frontend && npm run lint'
+        language: system
+        files: ^frontend/src/
+        pass_filenames: false
+      - id: prettier
+        name: prettier
+        entry: bash -c 'cd frontend && npm run format:check'
+        language: system
+        files: ^frontend/src/
+        pass_filenames: false

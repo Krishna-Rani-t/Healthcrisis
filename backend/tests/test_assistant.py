@@ -9,7 +9,8 @@ from app.engine.common import InvalidActionError, plural
 from app.engine.pipeline import SupplyIntelligenceEngine
 from app.models import AssistantContext, NetworkAnalysisResponse, SimulationParams
 from app.services.assistant import MAX_ACTIONS, ResolvedContext, next_best_actions, resolve_context
-from app.services.copilot import build_context, rules_answer
+from app.services.prompting import build_context
+from app.services.rule_engine import rules_answer
 
 PHARMACIST_A = ResolvedContext("facility_pharmacist", "fac-a", "Facility A (Metro General)")
 

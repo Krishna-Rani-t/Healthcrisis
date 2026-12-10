@@ -33,6 +33,7 @@ from app.models import (
 )
 
 _URGENCY_RANK: dict[ProcurementUrgency, int] = {"emergency": 0, "scheduled": 1, "monitor": 2}
+PLAN_CONFIDENCE = 0.9
 
 
 def round_to_pack(units: int) -> int:
@@ -109,7 +110,7 @@ def generate_procurement_recommendations(
                 else f"Issue a standard purchase order within {order_by_day} days."
             ),
             expected_impact=f"Restores {cover_days} days of supply resilience at {fac.name}.",
-            confidence_score=0.9,
+            confidence_score=PLAN_CONFIDENCE,
         )
         recs.append(
             ProcurementRecommendation(

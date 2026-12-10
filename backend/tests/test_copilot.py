@@ -12,14 +12,9 @@ import pytest
 from app.core.config import Settings
 from app.engine.pipeline import SupplyIntelligenceEngine
 from app.models import NetworkAnalysisResponse, SimulationParams
-from app.services.copilot import (
-    MAX_CONTEXT_ITEMS,
-    SYSTEM_INSTRUCTION,
-    CopilotService,
-    build_context,
-    rules_answer,
-    sanitize_question,
-)
+from app.services.copilot import CopilotService
+from app.services.prompting import MAX_CONTEXT_ITEMS, SYSTEM_INSTRUCTION, build_context, sanitize_question
+from app.services.rule_engine import rules_answer
 
 
 @pytest.fixture(scope="module")
@@ -125,9 +120,9 @@ def test_rules_report_when_nothing_matches(analysis: NetworkAnalysisResponse) ->
 
 def test_default_client_is_built_from_api_key() -> None:
     service = CopilotService(Settings(gemini_api_key="fake-key-for-test"))
-    client = service._get_client()
+    client = service.client
     assert hasattr(client, "models")
-    assert service._get_client() is client
+    assert service.client is client
 
 
 def test_vertex_ai_client_uses_project(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -142,7 +137,7 @@ def test_vertex_ai_client_uses_project(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(google.genai, "Client", FakeClient)
     settings = Settings(use_vertex_ai=True, google_cloud_project="proj", google_cloud_location="europe-west4")
     assert settings.gemini_enabled
-    CopilotService(settings)._get_client()
+    _ = CopilotService(settings).client
     assert captured["vertexai"] is True
     assert captured["project"] == "proj"
     assert captured["location"] == "europe-west4"

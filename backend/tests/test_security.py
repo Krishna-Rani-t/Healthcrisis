@@ -8,7 +8,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.security import BodySizeLimitMiddleware, SlidingWindowRateLimiter
+from app.core.middleware import BodySizeLimitMiddleware
+from app.core.rate_limit import SlidingWindowRateLimiter
 
 
 def test_security_headers_on_every_response(client: TestClient) -> None:
@@ -109,7 +110,8 @@ def test_rate_limiter_window_slides_and_memory_is_bounded() -> None:
     assert limiter.allow("a", now=11)[0]  # oldest hit expired
     limiter.allow("b", now=12)
     limiter.allow("c", now=13)
-    assert "a" not in limiter._hits  # least-recently-seen client evicted
+    assert not limiter.is_tracked("a")  # least-recently-seen client evicted
+    assert limiter.is_tracked("c")
 
 
 def test_cors_allows_only_configured_origins(client: TestClient) -> None:

@@ -7,8 +7,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from app import __version__
+from app.core.auth import require_approver
 from app.core.config import Settings
-from app.core.security import require_approver
 from app.engine.pipeline import SupplyIntelligenceEngine
 from app.models import (
     ENTITY_ID_PATTERN,

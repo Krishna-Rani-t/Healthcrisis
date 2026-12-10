@@ -27,6 +27,17 @@ ROLE_LABEL: Final[dict[AssistantRole, str]] = {
     "procurement_officer": "procurement officer",
 }
 MAX_ACTIONS: Final = 5
+
+# Priority bands (higher = more urgent). Within a band, items are ordered by days of cover,
+# expiry date or the engine's transfer priority score.
+PRIORITY_UNCOVERED_SHORTAGE: Final = 250.0
+PRIORITY_OWN_SHORTAGE: Final = 200.0
+PRIORITY_PENDING_TRANSFER: Final = 150.0
+PRIORITY_OUTBOUND_DISPATCH: Final = 120.0
+PRIORITY_EXPIRING_BATCH: Final = 100.0
+PRIORITY_HOLD_PURCHASE: Final = 50.0
+PRIORITY_BUDGET_CHECK: Final = 10.0
+SCORE_TIEBREAK_SCALE: Final = 1000.0
 _URGENCY_WEIGHT: Final = {"emergency": 300.0, "scheduled": 200.0, "monitor": 100.0}
 _RISK_SHORTAGE: Final = frozenset({"critical", "high"})
 
@@ -75,7 +86,7 @@ def _pharmacist_actions(analysis: NetworkAnalysisResponse, ctx: ResolvedContext)
     for fc in analysis.forecasts:
         if fc.risk_level not in _RISK_SHORTAGE or not ctx.in_scope(fc.facility_id):
             continue
-        urgency = 200.0 - fc.days_of_stock
+        urgency = PRIORITY_OWN_SHORTAGE - fc.days_of_stock
         inbound = [p for p in active if (p.to_facility_id, p.medicine_id) == (fc.facility_id, fc.medicine_id)]
         po = pos.get((fc.facility_id, fc.medicine_id))
         if inbound:
@@ -112,7 +123,7 @@ def _pharmacist_actions(analysis: NetworkAnalysisResponse, ctx: ResolvedContext)
         if ctx.facility_id is not None and p.from_facility_id == ctx.facility_id:
             actions.append(
                 Action(
-                    120.0 + p.priority_score / 1000,
+                    PRIORITY_OUTBOUND_DISPATCH + p.priority_score / SCORE_TIEBREAK_SCALE,
                     f"Prepare dispatch for {p.id}: pack {p.quantity} x {p.medicine_name} from batch {p.batch_id} "
                     f"for {p.to_facility_name}.",
                     p.id,
@@ -122,7 +133,7 @@ def _pharmacist_actions(analysis: NetworkAnalysisResponse, ctx: ResolvedContext)
         if e.unconsumable_surplus_units > 0 and ctx.in_scope(e.facility_id):
             actions.append(
                 Action(
-                    100.0 - e.days_until_expiry / 10,
+                    PRIORITY_EXPIRING_BATCH - e.days_until_expiry / 10,
                     f"Dispense batch {e.batch_id} ({e.medicine_name}) first and release {e.unconsumable_surplus_units} "
                     f"surplus units before it expires in {e.days_until_expiry} days.",
                     e.batch_id,
@@ -142,7 +153,7 @@ def _coordinator_actions(analysis: NetworkAnalysisResponse, ctx: ResolvedContext
         rescue = f", rescuing {plural(p.expiry_units_rescued, 'expiring unit')}" if p.expiry_units_rescued else ""
         actions.append(
             Action(
-                150.0 + p.priority_score / 1000,
+                PRIORITY_PENDING_TRANSFER + p.priority_score / SCORE_TIEBREAK_SCALE,
                 f"Approve {p.id}: {p.quantity} x {p.medicine_name}, {p.from_facility_name} -> {p.to_facility_name} "
                 f"(cover {p.recipient_days_of_stock_before}d -> {p.recipient_days_of_stock_after}d{rescue}).",
                 p.id,
@@ -157,7 +168,7 @@ def _coordinator_actions(analysis: NetworkAnalysisResponse, ctx: ResolvedContext
             follow_up = f"fast-track {po.id}" if po else "find an emergency supplier"
             actions.append(
                 Action(
-                    250.0 - fc.days_of_stock,
+                    PRIORITY_UNCOVERED_SHORTAGE - fc.days_of_stock,
                     f"Escalate {fc.medicine_name} at {fc.facility_name}: {fc.days_of_stock} days left and no network "
                     f"surplus can reach it in time; {follow_up}.",
                     po.id if po else f"{fc.facility_id}:{fc.medicine_id}",
@@ -187,7 +198,7 @@ def _procurement_actions(analysis: NetworkAnalysisResponse, ctx: ResolvedContext
         if p.status != "rejected" and key not in ordered and ctx.in_scope(p.to_facility_id):
             actions.append(
                 Action(
-                    50.0,
+                    PRIORITY_HOLD_PURCHASE,
                     f"Hold purchasing {p.medicine_name} for {p.to_facility_name}: transfer {p.id} closes the gap "
                     "at no purchase cost.",
                     p.id,
@@ -195,7 +206,11 @@ def _procurement_actions(analysis: NetworkAnalysisResponse, ctx: ResolvedContext
             )
     if pending:
         total = sum(po.estimated_cost for po in pending)
-        actions.append(Action(10.0, f"Budget check: ${total:,.2f} across {len(pending)} pending orders.", "budget"))
+        actions.append(
+            Action(
+                PRIORITY_BUDGET_CHECK, f"Budget check: ${total:,.2f} across {len(pending)} pending orders.", "budget"
+            )
+        )
     return actions
 
 

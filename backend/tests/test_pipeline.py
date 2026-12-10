@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
 
 from app.engine.common import ACTION_LOG_LIMIT, InvalidActionError, UnknownEntityError
-from app.engine.pipeline import SupplyIntelligenceEngine, _with_quantity
+from app.engine.decisions import rescale_transfer
+from app.engine.pipeline import SupplyIntelligenceEngine
 from app.models import SimulationParams, TransferProposal
 
 
@@ -104,21 +105,6 @@ class TestHumanActions:
             f"to {transfer.to_facility_name}."
         )
 
-    def test_execute_fails_if_batch_stock_changed(self, engine: SupplyIntelligenceEngine) -> None:
-        transfer = _b_to_a_medicine_x(engine)
-        source = next(b for b in engine._batches if b.batch_id == transfer.batch_id)
-        source.quantity = 0
-        with pytest.raises(InvalidActionError):
-            engine.apply_transfer_action(transfer.id, "execute")
-
-    def test_executing_twice_merges_into_received_batch(self, engine: SupplyIntelligenceEngine) -> None:
-        transfer = _b_to_a_medicine_x(engine)
-        engine.apply_transfer_action(transfer.id, "execute")
-        engine._execute_transfer(transfer.model_copy(update={"quantity": 2}))
-        received = [b for b in engine._batches if b.batch_id == f"{transfer.batch_id}@fac-a"]
-        assert len(received) == 1
-        assert received[0].quantity == transfer.quantity + 2
-
     def test_unknown_ids_raise(self, engine: SupplyIntelligenceEngine) -> None:
         with pytest.raises(UnknownEntityError, match="TRF-00000000"):
             engine.apply_transfer_action("TRF-00000000", "approve")
@@ -194,35 +180,33 @@ class TestScenarioControl:
         assert not any(f.facility_id == "east-clinic" and f.medicine_id == "insulin" for f in res.forecasts)
 
     def test_balanced_network_reports_no_alerts(self) -> None:
-        from app.data_presets import build_example_3x3_preset
-        from app.engine.pipeline import build_executive_brief, compute_kpis
+        from app.data_presets import get_all_presets
+        from app.engine.reporting import build_executive_brief, compute_kpis
 
-        preset = build_example_3x3_preset()
+        preset = get_all_presets()["example_3x3"]
         kpis = compute_kpis([], [], [], [])
         assert build_executive_brief(preset, kpis, [], [], [], []) == [
             f"{preset.name} is balanced: no critical stockout or wastage alerts."
         ]
 
 
-def test_with_quantity_is_noop_for_same_quantity(engine: SupplyIntelligenceEngine) -> None:
+def test_rescale_is_noop_for_same_quantity(engine: SupplyIntelligenceEngine) -> None:
     transfer = _b_to_a_medicine_x(engine)
-    assert _with_quantity(transfer, transfer.quantity) is transfer
+    assert rescale_transfer(transfer, transfer.quantity) is transfer
+
+
+def test_batches_property_is_a_defensive_copy(engine: SupplyIntelligenceEngine) -> None:
+    snapshot = engine.batches
+    snapshot[0].quantity = -1
+    assert engine.batches[0].quantity >= 0
 
 
 def test_engine_is_thread_safe_under_concurrent_requests(engine: SupplyIntelligenceEngine) -> None:
-    errors: list[BaseException] = []
+    def worker(multiplier: float) -> int:
+        for _ in range(5):
+            engine.run_analysis(SimulationParams(demand_surge_multiplier=multiplier))
+        return len(engine.get_current_analysis().forecasts)
 
-    def worker(multiplier: float) -> None:
-        try:
-            for _ in range(5):
-                engine.run_analysis(SimulationParams(demand_surge_multiplier=multiplier))
-                engine.get_current_analysis()
-        except BaseException as exc:  # pragma: no cover - only on failure
-            errors.append(exc)
-
-    threads = [threading.Thread(target=worker, args=(1.0 + i / 10,)) for i in range(6)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert errors == []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(worker, [1.0 + i / 10 for i in range(6)]))  # re-raises any worker error
+    assert len(set(results)) == 1

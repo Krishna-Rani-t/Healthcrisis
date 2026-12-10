@@ -2,8 +2,9 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api, describeError, hasApproverKey, isAbortError, setApproverKey } from "../api/client";
 import { useDebouncedCallback } from "../hooks/useDebouncedCallback";
+import { forecastDrawer, procurementDrawer, transferDrawer } from "../lib/drawer";
 import { formatCurrency, formatDays, formatNumber, formatPercent, shortName, toCanvas } from "../lib/format";
-import { jsonResponse, mockApi } from "../test/helpers";
+import { analysis, jsonResponse, mockApi } from "../test/helpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -115,5 +116,25 @@ describe("useDebouncedCallback", () => {
     unmount();
     act(() => vi.advanceTimersByTime(300));
     expect(fn).toHaveBeenCalledTimes(1); // pending call cancelled on unmount
+  });
+});
+
+describe("drawer content builders", () => {
+  it("titles each explained record and keeps its explanation", () => {
+    const fc = analysis.forecasts[0]!;
+    const forecast = forecastDrawer(fc);
+    expect(forecast.title).toBe(`${fc.facility_name} — ${fc.medicine_name}`);
+    expect(forecast.forecast).toBe(fc);
+    expect(forecast.subtitle).toContain(`${fc.on_hand_units} units on hand`);
+
+    const transfer = transferDrawer(analysis.transfer_proposals[0]!);
+    expect(transfer.title).toMatch(/^Transfer proposal TRF-/);
+    expect(transfer.forecast).toBeUndefined();
+
+    const po = analysis.procurement_recommendations[0]!;
+    expect(procurementDrawer(po)).toMatchObject({
+      title: `Purchase recommendation ${po.id}`,
+      explanation: po.explanation,
+    });
   });
 });

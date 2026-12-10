@@ -19,13 +19,12 @@ from app.engine.common import (
     PROJECTION_DAYS,
     SERVICE_LEVEL_Z,
     PairKey,
-    clamp,
     safe_days_of_stock,
 )
+from app.engine.explanations import explain_forecast
 from app.models import (
     Batch,
     ConsumptionHistory,
-    DecisionExplanation,
     Facility,
     Medicine,
     RiskLevel,
@@ -39,7 +38,14 @@ DAMPING_PHI = 0.9
 SURGE_TREND_PCT = 18.0
 SURGE_STD_MULTIPLE = 1.2
 RECENT_WINDOW_DAYS = 5
+MIN_SERIES_FOR_TREND = 3
 DEFAULT_HISTORY: tuple[float, ...] = (1.0,) * 14
+# Risk bands: critical when cover is at most this share of lead time (or under the absolute floor).
+CRITICAL_LEAD_TIME_SHARE = 0.65
+CRITICAL_MIN_DAYS = 2.0
+# Surplus when cover exceeds both this many days and this multiple of the planning horizon.
+SURPLUS_MIN_DAYS = 24.0
+SURPLUS_HORIZON_MULTIPLE = 1.25
 
 
 @dataclass(frozen=True)
@@ -75,47 +81,32 @@ class DemandModel:
     mape_pct: float
 
 
+def _fit_once(series: list[float], alpha: float, beta: float) -> tuple[float, HoltFit]:
+    """Run one damped-Holt pass; return (sum of squared one-step errors, fitted state)."""
+    init_span = min(3, len(series) - 1)
+    level, trend = series[0], (series[init_span] - series[0]) / init_span
+    sse = ape_sum = 0.0
+    ape_n = 0
+    for actual in series[1:]:
+        error = actual - (level + DAMPING_PHI * trend)
+        sse += error * error
+        if actual > 0:
+            ape_sum += abs(error) / actual
+            ape_n += 1
+        new_level = alpha * actual + (1 - alpha) * (level + DAMPING_PHI * trend)
+        trend = beta * (new_level - level) + (1 - beta) * DAMPING_PHI * trend
+        level = new_level
+    mape = round(100.0 * ape_sum / ape_n, 2) if ape_n else 0.0
+    return sse, HoltFit(level, trend, alpha, beta, math.sqrt(sse / (len(series) - 1)), mape)
+
+
 def fit_holt_damped(series: list[float]) -> HoltFit:
     """Grid-search a damped Holt model; falls back to a flat mean for short series."""
-    n = len(series)
-    if n < 3:
+    if len(series) < MIN_SERIES_FOR_TREND:
         mean = fmean(series) if series else 0.0
-        return HoltFit(mean, 0.0, 1.0, 0.0, pstdev(series) if n > 1 else 0.0, 0.0)
-
-    init_span = min(3, n - 1)
-    init_trend = (series[init_span] - series[0]) / init_span
-    best: HoltFit | None = None
-    best_sse = math.inf
-
-    for alpha in ALPHA_GRID:
-        for beta in BETA_GRID:
-            level, trend = series[0], init_trend
-            sse = 0.0
-            ape_sum = 0.0
-            ape_n = 0
-            for actual in series[1:]:
-                predicted = level + DAMPING_PHI * trend
-                error = actual - predicted
-                sse += error * error
-                if actual > 0:
-                    ape_sum += abs(error) / actual
-                    ape_n += 1
-                new_level = alpha * actual + (1 - alpha) * (level + DAMPING_PHI * trend)
-                trend = beta * (new_level - level) + (1 - beta) * DAMPING_PHI * trend
-                level = new_level
-            if sse < best_sse:
-                best_sse = sse
-                best = HoltFit(
-                    level=level,
-                    trend=trend,
-                    alpha=alpha,
-                    beta=beta,
-                    rmse=math.sqrt(sse / (n - 1)),
-                    mape_pct=round(100.0 * ape_sum / ape_n, 2) if ape_n else 0.0,
-                )
-    if best is None:  # pragma: no cover - the parameter grid is never empty
-        raise RuntimeError("Holt grid search produced no fit")
-    return best
+        return HoltFit(mean, 0.0, 1.0, 0.0, pstdev(series) if len(series) > 1 else 0.0, 0.0)
+    fits = (_fit_once(series, alpha, beta) for alpha in ALPHA_GRID for beta in BETA_GRID)
+    return min(fits, key=lambda fit: fit[0])[1]
 
 
 def compute_demand_metrics(daily_usage: list[float], surge_multiplier: float = 1.0) -> DemandModel:
@@ -159,13 +150,13 @@ def classify_risk(
     planning_horizon_days: int,
 ) -> RiskLevel:
     """Map coverage against lead time and safety buffer onto a risk band."""
-    if on_hand_units <= 0 or days_of_stock <= max(2.0, lead_time_days * 0.65):
+    if on_hand_units <= 0 or days_of_stock <= max(CRITICAL_MIN_DAYS, lead_time_days * CRITICAL_LEAD_TIME_SHARE):
         return "critical"
     if days_of_stock < lead_time_days:
         return "high"
     if days_of_stock < lead_time_days + safety_days:
         return "moderate"
-    if days_of_stock >= max(24.0, planning_horizon_days * 1.25):
+    if days_of_stock >= max(SURPLUS_MIN_DAYS, planning_horizon_days * SURPLUS_HORIZON_MULTIPLE):
         return "surplus"
     return "healthy"
 
@@ -261,96 +252,4 @@ def _forecast_pair(
         historical_series=[round(v, 2) for v in daily_usage[-PROJECTION_DAYS:]],
         projected_series=_projection(on_hand, demand.forecast_daily),
         explanation=explanation,
-    )
-
-
-_BASE_CONFIDENCE: dict[RiskLevel, float] = {
-    "critical": 0.95,
-    "high": 0.92,
-    "moderate": 0.88,
-    "surplus": 0.93,
-    "healthy": 0.92,
-}
-
-
-def confidence_from_accuracy(base: float, mape_pct: float) -> float:
-    """Discount a base confidence by the model's backtest error (capped at 30 %)."""
-    return round(clamp(base * (1.0 - min(mape_pct, 30.0) / 100.0), 0.5, 0.98), 2)
-
-
-def explain_forecast(
-    *,
-    fac: Facility,
-    med: Medicine,
-    on_hand: int,
-    expiring_soon: int,
-    demand: DemandModel,
-    days_of_stock: float,
-    lead_time: int,
-    safety_stock: int,
-    risk: RiskLevel,
-    multiplier: float,
-) -> DecisionExplanation:
-    """Build a human-readable causal explanation for a forecast."""
-    unit = med.unit
-    rate = demand.forecast_daily
-    factors = [
-        f"Usable stock: {on_hand} {unit}; forecast consumption {rate:.2f} {unit}/day "
-        f"(Holt damped-trend model, backtest MAPE {demand.mape_pct:.1f}%).",
-        f"Effective supplier lead time: {lead_time} days; safety buffer {safety_stock} {unit}.",
-    ]
-    if demand.surge_detected:
-        factors.append(
-            f"Demand surge detected: recent trend {demand.trend_pct:+.1f}%, scenario multiplier {multiplier:.2f}x."
-        )
-    if expiring_soon:
-        factors.append(f"{expiring_soon} {unit} sit in batches inside the expiry watch window.")
-
-    templates: dict[RiskLevel, tuple[str, str, str, str]] = {
-        "critical": (
-            f"CRITICAL: {fac.name} will stock out of {med.name} in {days_of_stock:.1f} days",
-            f"{fac.name} holds only {on_hand} {unit}. At {rate:.2f}/day it depletes in {days_of_stock:.1f} days, "
-            f"faster than the {lead_time}-day supplier lead time, so a normal order cannot arrive in time.",
-            "Trigger an inter-facility transfer now; raise an emergency order if network surplus cannot close the gap.",
-            f"Prevents a patient-care stockout expected within {max(1, round(days_of_stock))} days.",
-        ),
-        "high": (
-            f"HIGH RISK: {fac.name} {med.name} coverage {days_of_stock:.1f}d is below lead time {lead_time}d",
-            f"Remaining coverage ({days_of_stock:.1f} days) is shorter than the {lead_time}-day procurement cycle, "
-            "leaving a gap unless stock arrives from another facility first.",
-            "Match with a surplus facility or expedite replenishment.",
-            "Closes the exposure window before the next supplier delivery.",
-        ),
-        "moderate": (
-            f"WATCH: {fac.name} {med.name} is entering its safety buffer ({days_of_stock:.1f} days left)",
-            f"Stock covers the {lead_time}-day lead time but dips into the {safety_stock}-unit safety buffer.",
-            "Schedule a replenishment order before the reorder point is reached.",
-            "Keeps a buffer against unexpected demand spikes.",
-        ),
-        "surplus": (
-            f"SURPLUS: {fac.name} holds {days_of_stock:.1f} days of {med.name} ({on_hand} {unit})",
-            f"Inventory far exceeds local demand ({rate:.2f}/day). "
-            + (
-                f"{expiring_soon} {unit} risk expiring unless redistributed."
-                if expiring_soon
-                else "Eligible to support facilities facing shortages."
-            ),
-            "Offer excess units to nearby facilities with predicted shortages.",
-            "Turns idle inventory into coverage and cuts expiry waste.",
-        ),
-        "healthy": (
-            f"HEALTHY: {fac.name} {med.name} balanced at {days_of_stock:.1f} days of stock",
-            f"On-hand supply ({on_hand} {unit}) covers lead time and safety buffer.",
-            "No intervention needed; continue first-expired-first-out (FEFO) dispensing.",
-            "Stable continuity of care.",
-        ),
-    }
-    headline, why, action, impact = templates[risk]
-    return DecisionExplanation(
-        headline=headline,
-        why_summary=why,
-        causal_factors=factors,
-        recommended_action=action,
-        expected_impact=impact,
-        confidence_score=confidence_from_accuracy(_BASE_CONFIDENCE[risk], demand.mape_pct),
     )

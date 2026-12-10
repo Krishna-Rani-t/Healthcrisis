@@ -62,17 +62,19 @@ export function CopilotPanel({ backend, facilities, contextKey }: CopilotPanelPr
 
   const currentContext = (): AssistantContext => ({ role, facility_id: scopedFacility || null });
 
-  // Proactive briefing for the default persona as soon as the dashboard loads.
+  // Proactive briefing for the default persona as soon as the dashboard loads (once).
+  const briefedRef = useRef(false);
   useEffect(() => {
+    if (briefedRef.current) return undefined;
     const briefing = setTimeout(() => {
+      briefedRef.current = true;
       void ask(NEXT_ACTIONS_QUESTION, { role: "network_coordinator", facility_id: null });
     }, 0);
-    return () => {
-      clearTimeout(briefing);
-      controllerRef.current?.abort();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
-  }, []);
+    return () => clearTimeout(briefing);
+  }, [ask]);
+
+  // Cancel any in-flight question when the panel unmounts.
+  useEffect(() => () => controllerRef.current?.abort(), []);
 
   const changeRole = (next: AssistantRole) => {
     setRole(next);

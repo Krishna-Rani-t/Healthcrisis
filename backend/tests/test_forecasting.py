@@ -7,11 +7,11 @@ from itertools import pairwise
 import pytest
 
 from app.engine.common import MIN_DAILY_DEMAND, stable_id
+from app.engine.explanations import confidence_from_accuracy
 from app.engine.forecasting import (
     build_stock_forecasts,
     classify_risk,
     compute_demand_metrics,
-    confidence_from_accuracy,
     fit_holt_damped,
 )
 from app.models import Batch, ConsumptionHistory, SimulationParams

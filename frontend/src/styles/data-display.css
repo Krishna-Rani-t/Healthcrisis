@@ -1,0 +1,247 @@
+/* Badges, tables, inventory matrix and network map. */
+
+/* ---------- Badges ---------- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.badge-plain {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.recommendation {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.recommendation svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.badge-critical,
+.badge-immediate {
+  background: var(--critical-bg);
+  color: var(--critical);
+  border-color: var(--critical-border);
+}
+
+.badge-high,
+.badge-warning,
+.badge-emergency {
+  background: var(--high-bg);
+  color: var(--high);
+  border-color: var(--high-border);
+}
+
+.badge-moderate,
+.badge-scheduled,
+.badge-watch {
+  background: var(--moderate-bg);
+  color: var(--moderate);
+  border-color: var(--moderate-border);
+}
+
+.badge-healthy,
+.badge-approved,
+.badge-ok {
+  background: var(--healthy-bg);
+  color: var(--healthy);
+  border-color: var(--healthy-border);
+}
+
+.badge-surplus,
+.badge-info,
+.badge-monitor {
+  background: var(--surplus-bg);
+  color: var(--surplus);
+  border-color: var(--surplus-border);
+}
+
+.badge-neutral,
+.badge-pending,
+.badge-rejected {
+  background: #f1f5f9;
+  color: var(--text-secondary);
+  border-color: var(--border-strong);
+}
+
+/* ---------- Tables ---------- */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.data-table th {
+  text-align: left;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-light);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.data-table tbody th {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 13px;
+  background: transparent;
+  white-space: normal;
+}
+
+.data-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-light);
+  vertical-align: middle;
+}
+
+.th-sub {
+  display: block;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-size: 10px;
+  text-transform: none;
+}
+
+.cell-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.matrix-cell {
+  display: block;
+  width: 100%;
+  min-width: 112px;
+  text-align: left;
+  border-radius: 8px;
+  padding: 7px 9px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+}
+
+.matrix-cell:hover {
+  box-shadow: var(--shadow-md);
+}
+
+.matrix-cell-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+}
+
+.matrix-units {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.matrix-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+
+.risk-critical {
+  background: var(--critical-bg);
+  border-color: var(--critical-border);
+}
+
+.risk-high {
+  background: var(--high-bg);
+  border-color: var(--high-border);
+}
+
+.risk-moderate {
+  background: var(--moderate-bg);
+  border-color: var(--moderate-border);
+}
+
+.risk-healthy {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.risk-surplus {
+  background: var(--surplus-bg);
+  border-color: var(--surplus-border);
+}
+
+.usage-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--critical-border);
+  overflow: hidden;
+}
+
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--healthy);
+}
+
+/* ---------- Network map ---------- */
+.map-canvas {
+  background: linear-gradient(180deg, #f8fafc 0%, #eff6ff 100%);
+  border-radius: 12px;
+  border: 1px solid var(--border-light);
+}
+
+.map-canvas svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.map-node {
+  cursor: pointer;
+}
+
+.map-node:focus {
+  outline: none;
+}
+
+.map-node:focus-visible .map-node-ring {
+  stroke: #f59e0b;
+  stroke-width: 4;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  list-style: none;
+  padding: 0;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
