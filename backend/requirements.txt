@@ -1,0 +1,6 @@
+# Runtime dependencies (pinned for reproducible, auditable builds)
+fastapi==0.166.0
+starlette==1.10.0
+uvicorn[standard]==0.56.0
+pydantic==2.14.4
+google-genai==3.9.0

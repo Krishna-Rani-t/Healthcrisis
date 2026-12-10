@@ -1,0 +1,55 @@
+# Google Cloud Build -> Artifact Registry -> Cloud Run.
+#
+# One-time setup (replace REGION / PROJECT):
+#   gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
+#       artifactregistry.googleapis.com aiplatform.googleapis.com
+#   gcloud artifacts repositories create medsupply --repository-format=docker --location=us-central1
+#   # Let the Cloud Run runtime service account call Gemini on Vertex AI (no API key in the image):
+#   gcloud projects add-iam-policy-binding PROJECT \
+#       --member=serviceAccount:PROJECT_NUMBER-compute@developer.gserviceaccount.com --role=roles/aiplatform.user
+#
+# Deploy:
+#   gcloud builds submit --config cloudbuild.yaml
+substitutions:
+  _REGION: us-central1
+  _SERVICE: medsupply-ai
+  _REPOSITORY: medsupply
+  _GEMINI_MODEL: gemini-3.5-flash
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID
+      - .
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: [push, "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID"]
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --port=8080
+      - --cpu=1
+      - --memory=512Mi
+      # The demo keeps simulation state in memory: one instance keeps every user on the same scenario.
+      - --min-instances=0
+      - --max-instances=1
+      - --concurrency=80
+      - --set-env-vars=APP_ENV=production,ENABLE_DOCS=false,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=${_REGION},GEMINI_MODEL=${_GEMINI_MODEL}
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID
+
+options:
+  logging: CLOUD_LOGGING_ONLY

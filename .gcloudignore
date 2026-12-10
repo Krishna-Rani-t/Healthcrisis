@@ -1,0 +1,15 @@
+# Files not uploaded by `gcloud run deploy --source .` (Cloud Build only needs the Dockerfile inputs)
+.git
+.github
+**/node_modules
+**/dist
+**/coverage
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+backend/tests
+frontend/src/__tests__
+.env
+.env.*
